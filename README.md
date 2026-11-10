@@ -10,6 +10,8 @@ AtomicLoop closes the **purple team validation loop**: simulate an attack techni
 
 </div>
 
+> **Lab-grade tooling.** Built and tested in a home detection-engineering lab. Works as documented, but isn't hardened for production or multi-user deployment. See SECURITY.md for scope.
+
 ```
 Write Sigma rule → Simulate attack (AtomicLoop) → Capture events (LogNorm)
       → Validate detection (DriftWatch) → Fix gap → Repeat
