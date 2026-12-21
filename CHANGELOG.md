@@ -46,6 +46,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   table, local and WinRM request examples, dry-run example, and all error
   response codes.
 
+### Security
+
+- **Command injection in WinRM remote execution** (`core/remote_executor.py`,
+  fixed in `a3312aa`, CodeQL alert #14, critical). The WinRM username (and,
+  until 2026-04-26, the password) could carry arbitrary PowerShell that ran
+  on the AtomicLoop host. Until 2026-04-25 these values were interpolated
+  into single-quoted strings in the script; the escaping doubled `'` but not
+  the typographic quotes (`‘` `’`) that PowerShell also treats as string
+  delimiters. From 2026-04-25 (`c2e182a`) they were passed as arguments after
+  `-Command`, which PowerShell appends to the script text and executes. Until
+  2026-04-26 (`abb1182`) the password was also visible in the process list.
+  The target host was validated against a strict hostname/IP regex throughout
+  and was not an injection vector. The host, username and password are now
+  passed over stdin and treated as data, not code.
+  - **Affected:** `main` from 2026-04-14 to 2026-12-21. Not part of 1.0.0;
+    no tagged release has been published.
+  - **Mitigating factors:**
+    - The only HTTP path to this code is `POST /execute`, which accepted a
+      request-supplied command only from 2026-04-14 to 2026-04-25. Since
+      `38c418a` (2026-04-25) it resolves `command_id` against a server-side
+      catalog that is empty, so the WinRM path has not been reachable over
+      HTTP since then.
+    - During that window `X-API-Key` was enforced only when
+      `ATOMICLOOP_API_KEY` was set (the route had no key check at all for
+      its first 37 minutes). Since `f5b67a2` (2026-04-25) the app refuses
+      to start without `ATOMICLOOP_API_KEY`.
+    - `python app.py` bound to `127.0.0.1` until 2026-04-18 and to
+      `0.0.0.0` from then until 2026-04-26, when `--host` was added with a
+      default of `127.0.0.1`. The Docker image binds `0.0.0.0:5011`.
+  - Found during an internal audit of the Nebula Forge suite.
+
 ### Fixed
 
 - **LogNorm Wazuh adapter** (`LogNorm/adapters/wazuh.py`) — added
@@ -54,6 +85,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   dropped; Windows process-creation events (e.g. EventID 4688) now
   populate `process.command_line` correctly. The Linux audit path
   (`data.audit.command` / `execve.a0`) is retained as a fallback.
+
+- **WinRM sessions did not receive the target host or username** from
+  2026-04-25 (`c2e182a`) until this fix, so remote execution could not
+  connect (fixed in `a3312aa`).
 
 ---
 
