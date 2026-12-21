@@ -9,6 +9,9 @@ Backend selection:
 
 SQLite is the default for standalone/development use; PostgreSQL is used in
 the Docker / Nebula Forge suite via the DATABASE_URL environment variable.
+The table is created here if missing, on either backend. The same DDL ships as
+init-db/schema.sql and Nebula-Forge init-db/07_atomicloop.sql — keep all three
+identical. Table: atomicloop_runs
 """
 
 from __future__ import annotations
@@ -32,6 +35,31 @@ def _is_pg_url(url: str) -> bool:
     return url.lower().startswith(_PG_PREFIXES)
 
 
+# Shared by every Nebula Forge tool's schema setup (pg_advisory_xact_lock key).
+_SCHEMA_LOCK_ID = 0x4E464442  # "NFDB"
+
+# Portable DDL: runs unchanged on SQLite and PostgreSQL.
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS atomicloop_runs (
+    id               TEXT    PRIMARY KEY,
+    technique_id     TEXT    NOT NULL,
+    test_number      INTEGER NOT NULL,
+    test_name        TEXT    NOT NULL,
+    executor_type    TEXT    NOT NULL,
+    exit_code        INTEGER,
+    executed_at      TEXT    NOT NULL,
+    duration_ms      INTEGER NOT NULL DEFAULT 0,
+    event_count      INTEGER NOT NULL DEFAULT 0,
+    detection_fired  INTEGER NOT NULL DEFAULT -1,
+    dry_run          INTEGER NOT NULL DEFAULT 0,
+    run_json         TEXT    NOT NULL,
+    created_at       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_runs_technique ON atomicloop_runs (technique_id);
+CREATE INDEX IF NOT EXISTS idx_runs_executed  ON atomicloop_runs (executed_at);
+"""
+
+
 class RunStorage:
 
     def __init__(self, database_url: str = "./atomicloop.db"):
@@ -46,6 +74,7 @@ class RunStorage:
             self._pool = ThreadedConnectionPool(minconn=1, maxconn=10, dsn=url)
             atexit.register(self.close)
             logger.info("Storage backend: PostgreSQL (%s)", url.split("@")[-1])
+            self._ensure_schema()
         else:
             self._lock = threading.Lock()
             conn = sqlite3.connect(url, check_same_thread=False)
@@ -72,27 +101,21 @@ class RunStorage:
                 logger.warning("Error closing SQLite connection: %s", exc)
 
     def _ensure_schema(self) -> None:
-        """Create the runs table and indexes if they do not exist (SQLite only)."""
-        self._sqlite_conn.executescript("""
-            CREATE TABLE IF NOT EXISTS atomicloop_runs (
-                id               TEXT    PRIMARY KEY,
-                technique_id     TEXT    NOT NULL,
-                test_number      INTEGER NOT NULL,
-                test_name        TEXT    NOT NULL,
-                executor_type    TEXT    NOT NULL,
-                exit_code        INTEGER,
-                executed_at      TEXT    NOT NULL,
-                duration_ms      INTEGER NOT NULL DEFAULT 0,
-                event_count      INTEGER NOT NULL DEFAULT 0,
-                detection_fired  INTEGER NOT NULL DEFAULT -1,
-                dry_run          INTEGER NOT NULL DEFAULT 0,
-                run_json         TEXT    NOT NULL,
-                created_at       TEXT    NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_runs_technique ON atomicloop_runs (technique_id);
-            CREATE INDEX IF NOT EXISTS idx_runs_executed  ON atomicloop_runs (executed_at);
-        """)
-        self._sqlite_conn.commit()
+        """Create the runs table and indexes if they do not exist (both backends).
+
+        On PostgreSQL the advisory lock serialises concurrent first starts — the
+        Docker image runs two gunicorn workers, and parallel CREATE TABLE IF NOT
+        EXISTS can otherwise fail with a duplicate-key error on pg_type.
+        """
+        if self._backend == "sqlite":
+            self._sqlite_conn.executescript(_SCHEMA)
+            self._sqlite_conn.commit()
+            return
+        with self._get_conn() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK_ID,))
+            cur.execute(_SCHEMA)
+            conn.commit()
 
     @contextmanager
     def _get_conn(self):

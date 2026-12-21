@@ -4,8 +4,9 @@
 -- SQLite:     sqlite3 atomicloop.db < init-db/schema.sql
 -- PostgreSQL: psql $DATABASE_URL    < init-db/schema.sql
 --
--- Note: SQLite deployments do not need to run this manually — the schema
--- is created automatically by RunStorage._ensure_schema() on first startup.
+-- Note: neither backend needs this run manually — RunStorage._ensure_schema()
+-- creates the same table on first startup (SQLite and PostgreSQL). Keep this
+-- file identical to _SCHEMA in core/storage.py.
 
 CREATE TABLE IF NOT EXISTS atomicloop_runs (
     id               TEXT    PRIMARY KEY,

@@ -15,4 +15,6 @@ EXPOSE 5011
 # Note: DATABASE_URL should always be set in Docker deployments (PostgreSQL).
 # SQLite is not recommended in containers — the database file is owned by root
 # after COPY and is not writable by the atomicloop user without a named volume.
-CMD ["gunicorn", "--bind", "0.0.0.0:5011", "--workers", "2", "--timeout", "120", "app:create_app()"]
+# --no-control-socket: gunicorn 25's control socket defaults to ~/.gunicorn/,
+# and the atomicloop system user has no home directory (/nonexistent).
+CMD ["gunicorn", "--bind", "0.0.0.0:5011", "--workers", "2", "--timeout", "120", "--no-control-socket", "app:create_app()"]

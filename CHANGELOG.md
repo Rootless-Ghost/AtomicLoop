@@ -100,6 +100,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `gunicorn "app:create_app()"`, and `create_app()` raises instead of calling
   `sys.exit()` so gunicorn halts rather than respawning workers.
 
+- **`atomicloop_runs` was never created on PostgreSQL** — the table was only
+  created for SQLite and relied on Nebula-Forge `init-db/`, which failed
+  before reaching `07_atomicloop.sql`, so every run save, list and lookup
+  failed with "relation does not exist". `RunStorage` now creates the table
+  on both backends from one `_SCHEMA` (identical to `init-db/schema.sql` and
+  Nebula-Forge `init-db/07_atomicloop.sql`), under a PostgreSQL advisory
+  lock so the image's two gunicorn workers cannot race on first start.
+
+- **gunicorn logged `Control server error: [Errno 13] Permission denied:
+  '/nonexistent'`** — gunicorn 25's control socket defaults to
+  `~/.gunicorn/`, and the image's system user has no home directory. The
+  image now runs gunicorn with `--no-control-socket`.
+
+- Without `ATOMICLOOP_API_KEY` the container exits non-zero with "Worker
+  failed to boot". With the image's two workers the exit status is 1, not 3:
+  gunicorn re-raises the second worker's boot error while shutting down.
+
 ---
 
 ## [1.0.0] — initial release
