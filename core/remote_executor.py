@@ -35,9 +35,10 @@ Mitigation applied in this module:
   • The WinRM wrapper is then dispatched via subprocess.run() directly,
     reproducing the same execution path execute() follows after allowlist
     clearance (_build_command → subprocess.run).
-  • target_host is validated against a strict hostname/IPv4/IPv6 regex
-    before interpolation into the PowerShell string to prevent injection
-    through the -ComputerName parameter.
+  • target_host is validated against a strict hostname/IPv4/IPv6 regex.
+  • target_host, username and password are written to the PowerShell
+    process's stdin, never to its command line: with -Command, extra
+    arguments are appended to the script text and executed.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 """
@@ -168,6 +169,12 @@ def execute_remote_winrm(
     if credential:
         username_arg = str(credential.get("username", ""))
         password_arg = str(credential.get("password", ""))
+    # Values are passed one per line on stdin, so they must not contain line breaks.
+    if any(ch in username_arg or ch in password_arg for ch in ("\r", "\n")):
+        return ExecutionResult(
+            command=command,
+            error="Credential values must not contain line breaks.",
+        )
 
     canonical = _lookup_canonical_command(command, executor_type)
     if canonical is None:
@@ -180,8 +187,12 @@ def execute_remote_winrm(
             error="Command GUID failed allowlist validation.",
         )
 
+    # ComputerName, Username and password are read from stdin rather than passed
+    # as arguments: with -Command, trailing arguments are appended to the script
+    # text and executed, so no user-supplied value may appear on the command line.
     ps_script = (
-        "param([string]$ComputerName, [string]$Username) "
+        "$ComputerName = [Console]::In.ReadLine(); "
+        "$Username = [Console]::In.ReadLine(); "
         "$_pw = [Console]::In.ReadLine(); "
         "if ($Username) { "
         "  $_cred = New-Object System.Management.Automation.PSCredential("
@@ -241,16 +252,9 @@ def execute_remote_winrm(
         )
 
     system = platform.system().lower()
-    if system == "windows":
-        cmd_list = [
-            "powershell.exe", "-NonInteractive", "-NoProfile", "-Command", ps_script,
-            "-ComputerName", safe_target_host, "-Username", username_arg,
-        ]
-    else:
-        cmd_list = [
-            "pwsh", "-NonInteractive", "-NoProfile", "-Command", ps_script,
-            "-ComputerName", safe_target_host, "-Username", username_arg,
-        ]
+    shell = "powershell.exe" if system == "windows" else "pwsh"
+    cmd_list = [shell, "-NonInteractive", "-NoProfile", "-Command", ps_script]
+    stdin_payload = f"{safe_target_host}\n{username_arg}\n{password_arg}\n"
 
     logger.info(
         "WinRM remote exec: target=%s executor=%s timeout=%ds",
@@ -261,7 +265,7 @@ def execute_remote_winrm(
     try:
         proc = subprocess.run(
             cmd_list,
-            input=password_arg,
+            input=stdin_payload,
             capture_output=True,
             text=True,
             timeout=timeout,
