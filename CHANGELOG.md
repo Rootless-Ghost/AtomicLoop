@@ -37,9 +37,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   environment variable is required. All `POST /execute` requests must carry
   a matching `X-API-Key` header; missing or incorrect values return
   `401 {"error": "unauthorized"}`, and every request is rejected while the
-  variable is unset. `python app.py` refuses to start without it. The Docker
-  image runs gunicorn, which does not call `create_app()`, so it starts
-  without the variable but rejects every `/execute` request.
+  variable is unset. The app refuses to start without it, both with
+  `python app.py` and in the Docker image (gunicorn loads `create_app()`).
 
 - **WinRM Prerequisites** section added to `README.md` — covers
   `Enable-PSRemoting`, `TrustedHosts`, port requirements (5985/5986),
@@ -93,6 +92,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **WinRM sessions did not receive the target host or username** from
   2026-04-25 (`c2e182a`) until this fix, so remote execution could not
   connect (fixed in `a3312aa`).
+
+- **Docker image never initialized the engine** — the image ran
+  `gunicorn app:app`, which skipped `create_app()`, so `/api/atomics`,
+  `/api/atomics/<id>` and `/run/<id>` returned 500 and a missing
+  `ATOMICLOOP_API_KEY` did not stop startup. The image now runs
+  `gunicorn "app:create_app()"`, and `create_app()` raises instead of calling
+  `sys.exit()` so gunicorn halts rather than respawning workers.
 
 ---
 

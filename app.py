@@ -149,14 +149,17 @@ def _inject_api_key():
 
 def create_app(config_path: str = "config.yaml") -> Flask:
     global _config, _engine
-    _config = load_config(config_path)
-    _engine = AtomicEngine(_config)
     if not _API_KEY:
-        logger.error(
+        # Raise instead of sys.exit(): under gunicorn ("app:create_app()") an
+        # exception while loading the app makes the master halt with "Worker
+        # failed to boot", whereas SystemExit only ends the worker and gunicorn
+        # keeps respawning it. Checked before the engine opens any DB connection.
+        raise RuntimeError(
             "ATOMICLOOP_API_KEY is not set — refusing to start. "
             "Set this env var to an API key before launching AtomicLoop."
         )
-        sys.exit(1)
+    _config = load_config(config_path)
+    _engine = AtomicEngine(_config)
     return app
 
 
@@ -544,7 +547,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     logging.getLogger().setLevel(args.log_level)
-    create_app(args.config)
+    try:
+        create_app(args.config)
+    except RuntimeError as exc:
+        logger.error("%s", exc)
+        sys.exit(1)
     port = args.port if args.port is not None else int(_config.get("port", 5011))
     logger.info("AtomicLoop starting on http://%s:%d", args.host, port)
     app.run(debug=args.debug, host=args.host, port=port)
