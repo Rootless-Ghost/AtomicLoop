@@ -27,16 +27,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`POST /execute` route** (`app.py`) — direct command execution
   endpoint that routes to local `execute()` or `execute_remote_winrm()`
-  based on the `transport` field. Supports all fields: `command`,
-  `executor_type`, `target_host`, `transport`, `credential`, `timeout`,
-  `dry_run`.
+  based on the `transport` field. Fields: `command_id`, `executor_type`,
+  `target_host`, `transport`, `credential`, `timeout`, `dry_run`.
+  `command_id` is resolved against a server-side command catalog instead of
+  accepting raw command text; the catalog is currently empty, so every
+  request returns `400` with `"error": "unknown command_id"`.
 
 - **API key authentication on `/execute`** — `ATOMICLOOP_API_KEY`
-  environment variable. When set, all `POST /execute` requests must carry
+  environment variable is required. All `POST /execute` requests must carry
   a matching `X-API-Key` header; missing or incorrect values return
-  `401 {"error": "unauthorized"}`. Unset env var preserves backward
-  compatibility (unauthenticated, local-testing mode). Startup warning
-  logged when the variable is absent.
+  `401 {"error": "unauthorized"}`, and every request is rejected while the
+  variable is unset. `python app.py` refuses to start without it. The Docker
+  image runs gunicorn, which does not call `create_app()`, so it starts
+  without the variable but rejects every `/execute` request.
 
 - **WinRM Prerequisites** section added to `README.md` — covers
   `Enable-PSRemoting`, `TrustedHosts`, port requirements (5985/5986),
@@ -70,8 +73,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
       HTTP since then.
     - During that window `X-API-Key` was enforced only when
       `ATOMICLOOP_API_KEY` was set (the route had no key check at all for
-      its first 37 minutes). Since `f5b67a2` (2026-04-25) the app refuses
-      to start without `ATOMICLOOP_API_KEY`.
+      its first 37 minutes). Since `f5b67a2` (2026-04-25) requests are
+      rejected while `ATOMICLOOP_API_KEY` is unset, and `python app.py`
+      refuses to start without it.
     - `python app.py` bound to `127.0.0.1` until 2026-04-18 and to
       `0.0.0.0` from then until 2026-04-26, when `--host` was added with a
       default of `127.0.0.1`. The Docker image binds `0.0.0.0:5011`.
